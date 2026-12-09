@@ -15,10 +15,84 @@ body {
   margin: 0;
 }
 
+#auth-view[hidden],
+#report-app[hidden] {
+  display: none;
+}
+
 .app {
   width: min(100% - 32px, 620px);
   margin: 0 auto;
   padding: 32px 0 24px;
+}
+
+.auth-card {
+  margin-top: 12vh;
+}
+
+.auth-card .eyebrow {
+  margin-bottom: 8px;
+}
+
+.auth-card h1 {
+  margin-bottom: 8px;
+}
+
+.auth-card .intro {
+  margin-bottom: 24px;
+}
+
+.auth-card fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.auth-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.secondary-button {
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 1px solid #ccd8d0;
+  border-radius: 11px;
+  background: #fff;
+  color: #286344;
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.secondary-button:hover:not(:disabled) {
+  background: #f2f7f3;
+}
+
+.secondary-button:focus-visible {
+  outline: 3px solid rgb(52 123 88 / 20%);
+  outline-offset: 2px;
+}
+
+.secondary-button:disabled {
+  color: #8d9992;
+  cursor: not-allowed;
+}
+
+.auth-message,
+.account-message {
+  min-height: 1.25em;
+  margin: 12px 0 0;
+  color: #26734d;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.auth-message.is-error,
+.account-message.is-error {
+  color: #a32626;
 }
 
 .page-header {
@@ -31,6 +105,31 @@ body {
   font-size: 0.72rem;
   font-weight: 800;
   letter-spacing: 0.12em;
+}
+
+.account-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+  padding: 12px 14px;
+  border: 1px solid #e4ebe6;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.account-bar p {
+  min-width: 0;
+  margin: 0;
+  color: #66746d;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.account-bar .secondary-button {
+  flex: none;
+  min-height: 42px;
 }
 
 h1,
@@ -320,8 +419,16 @@ footer {
     border-radius: 15px;
   }
 
+  .auth-card {
+    margin-top: 7vh;
+  }
+
   .field-row {
     gap: 10px;
+  }
+
+  .account-bar {
+    align-items: flex-start;
   }
 
   input,

@@ -6,6 +6,17 @@ const SUPABASE_URL = "https://ucpvijvpaaonduxamujt.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_m_wu8w2DEmara3Xp_ZN5Bg_HTbmnxiC";
 const REPORTS_TABLE = "projection_reports";
 const STORAGE_KEY = "manufacturing-daily-reports";
+const authView = document.querySelector("#auth-view");
+const authForm = document.querySelector("#auth-form");
+const authControls = document.querySelector("#auth-controls");
+const authEmailInput = document.querySelector("#auth-email");
+const authPasswordInput = document.querySelector("#auth-password");
+const authMessage = document.querySelector("#auth-message");
+const signupButton = document.querySelector("#signup-button");
+const logoutButton = document.querySelector("#logout-button");
+const reportApp = document.querySelector("#report-app");
+const userEmail = document.querySelector("#user-email");
+const accountMessage = document.querySelector("#account-message");
 const form = document.querySelector("#report-form");
 const dateInput = document.querySelector("#report-date");
 const timeInput = document.querySelector("#report-time");
@@ -21,6 +32,12 @@ const deleteAllButton = document.querySelector("#delete-all-button");
 const deleteMessage = document.querySelector("#delete-message");
 const submitButton = form.querySelector("button[type='submit']");
 const REPORT_COLUMNS = "report_date,report_time,product,strike_no,braking_time,aux_wash,moisture,created_at";
+const supabaseClient = !getSupabaseSetupError() &&
+  window.supabase && typeof window.supabase.createClient === "function"
+  ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
+  : null;
+let currentSession = null;
+let authInitialized = false;
 
 function getLocalDateTime() {
   const now = new Date();
@@ -62,10 +79,14 @@ function getApiUrl(query = "") {
   return `${projectUrl}/rest/v1/${REPORTS_TABLE}${query}`;
 }
 
-function getApiHeaders() {
+function getApiHeaders(session) {
+  if (!session || !session.access_token) {
+    throw new Error("ログインしてください。");
+  }
+
   return {
     apikey: SUPABASE_PUBLISHABLE_KEY,
-    Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
+    Authorization: `Bearer ${session.access_token}`,
     "Content-Type": "application/json"
   };
 }
@@ -91,6 +112,11 @@ async function getApiError(response) {
 }
 
 async function insertReport(report) {
+  const session = currentSession;
+  if (!session) {
+    throw new Error("ログインしてください。");
+  }
+
   const setupError = getSupabaseSetupError();
   if (setupError) {
     throw new Error(setupError);
@@ -98,7 +124,7 @@ async function insertReport(report) {
 
   const response = await fetch(getApiUrl(), {
     method: "POST",
-    headers: { ...getApiHeaders(), Prefer: "return=minimal" },
+    headers: { ...getApiHeaders(session), Prefer: "return=minimal" },
     body: JSON.stringify(report)
   });
   if (!response.ok) {
@@ -106,7 +132,11 @@ async function insertReport(report) {
   }
 }
 
-async function fetchRecentReports() {
+async function fetchRecentReports(session = currentSession) {
+  if (!session) {
+    throw new Error("ログインしてください。");
+  }
+
   const setupError = getSupabaseSetupError();
   if (setupError) {
     throw new Error(setupError);
@@ -115,7 +145,7 @@ async function fetchRecentReports() {
   const query = `?select=${REPORT_COLUMNS}&order=created_at.desc&limit=10`;
   const response = await fetch(getApiUrl(query), {
     method: "GET",
-    headers: getApiHeaders()
+    headers: getApiHeaders(session)
   });
   if (!response.ok) {
     throw await getApiError(response);
@@ -229,21 +259,171 @@ function showFormMessage(message, isError = false) {
   formMessage.classList.toggle("is-error", isError);
 }
 
+function showAuthMessage(message, isError = false) {
+  authMessage.textContent = message;
+  authMessage.classList.toggle("is-error", isError);
+}
+
+function showAccountMessage(message, isError = false) {
+  accountMessage.textContent = message;
+  accountMessage.classList.toggle("is-error", isError);
+}
+
 function showDeleteMessage(message, isError = false) {
   deleteMessage.textContent = message;
   deleteMessage.classList.toggle("is-error", isError);
 }
 
-async function refreshRecentReports() {
-  const reports = await fetchRecentReports();
+function getAuthErrorMessage(error, action) {
+  if (error && error.code === "invalid_credentials") {
+    return "メールアドレスまたはパスワードが正しくありません。";
+  }
+  if (error && error.code === "email_not_confirmed") {
+    return "確認メール内のリンクを押して、メールアドレスを確認してからログインしてください。";
+  }
+  if (error && (error.code === "user_already_exists" || error.code === "email_exists")) {
+    return "このメールアドレスは既に登録されています。ログインしてください。";
+  }
+  if (error && error.code === "weak_password") {
+    return "パスワードの条件を満たしていません。別のパスワードを入力してください。";
+  }
+  if (error && (error.code === "over_email_send_rate_limit" || error.code === "over_request_rate_limit")) {
+    return "操作が短時間に集中しています。しばらく待ってからもう一度お試しください。";
+  }
+  if (error instanceof TypeError) {
+    return "通信に失敗しました。インターネット接続を確認してください。";
+  }
+  return action === "signup"
+    ? "新規登録に失敗しました。入力内容と通信状態を確認してください。"
+    : "ログインに失敗しました。入力内容と通信状態を確認してください。";
+}
+
+async function handleAuthStateChange(event, session) {
+  currentSession = session;
+  if (!authInitialized) {
+    authInitialized = true;
+    authControls.disabled = false;
+  }
+
+  if (!session) {
+    authView.hidden = false;
+    reportApp.hidden = true;
+    userEmail.textContent = "";
+    renderReports([]);
+    storageError.hidden = true;
+    showAccountMessage("");
+    showAuthMessage(event === "SIGNED_OUT" ? "ログアウトしました。" : "ログインしてください。");
+    return;
+  }
+
+  authView.hidden = true;
+  reportApp.hidden = false;
+  userEmail.textContent = session.user.email || "";
+  showAccountMessage("");
+  showAuthMessage("");
+
+  if (event === "INITIAL_SESSION" || event === "SIGNED_IN") {
+    emptyState.textContent = "Supabaseからデータを読み込んでいます…";
+    emptyState.hidden = false;
+    try {
+      await refreshRecentReports(session);
+    } catch (error) {
+      showStorageFailure(error);
+      emptyState.textContent = "共有データを読み込めませんでした。";
+      emptyState.hidden = false;
+    }
+  }
+}
+
+async function refreshRecentReports(session = currentSession) {
+  const reports = await fetchRecentReports(session);
   renderReports(reports);
   storageError.hidden = true;
 }
+
+authForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  showAuthMessage("");
+  if (!authForm.reportValidity()) {
+    return;
+  }
+  if (!supabaseClient) {
+    showAuthMessage("認証機能を読み込めませんでした。通信状態を確認してページを再読み込みしてください。", true);
+    return;
+  }
+
+  authControls.disabled = true;
+  showAuthMessage("ログインしています…");
+  try {
+    const { error } = await supabaseClient.auth.signInWithPassword({
+      email: authEmailInput.value.trim(),
+      password: authPasswordInput.value
+    });
+    if (error) {
+      showAuthMessage(getAuthErrorMessage(error, "signin"), true);
+    }
+  } catch (error) {
+    showAuthMessage(getAuthErrorMessage(error, "signin"), true);
+  } finally {
+    authControls.disabled = !authInitialized;
+  }
+});
+
+signupButton.addEventListener("click", async () => {
+  showAuthMessage("");
+  if (!authForm.reportValidity()) {
+    return;
+  }
+  if (!supabaseClient) {
+    showAuthMessage("認証機能を読み込めませんでした。通信状態を確認してページを再読み込みしてください。", true);
+    return;
+  }
+
+  authControls.disabled = true;
+  showAuthMessage("新規登録しています…");
+  try {
+    const { data, error } = await supabaseClient.auth.signUp({
+      email: authEmailInput.value.trim(),
+      password: authPasswordInput.value
+    });
+    if (error) {
+      showAuthMessage(getAuthErrorMessage(error, "signup"), true);
+    } else if (!data.session) {
+      showAuthMessage("確認メールを送信しました。メール内のリンクを押してからログインしてください。");
+    }
+  } catch (error) {
+    showAuthMessage(getAuthErrorMessage(error, "signup"), true);
+  } finally {
+    authControls.disabled = !authInitialized;
+  }
+});
+
+logoutButton.addEventListener("click", async () => {
+  logoutButton.disabled = true;
+  showAccountMessage("ログアウトしています…");
+  try {
+    const { error } = await supabaseClient.auth.signOut();
+    if (error) {
+      showAccountMessage("ログアウトに失敗しました。通信状態を確認して、もう一度お試しください。", true);
+    }
+  } catch (error) {
+    showAccountMessage("通信に失敗しました。接続を確認して、もう一度お試しください。", true);
+  } finally {
+    if (currentSession) {
+      logoutButton.disabled = false;
+    }
+  }
+});
 
 sugarTypeInput.addEventListener("change", updateAuxiliaryWashVisibility);
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   showFormMessage("");
+
+  if (!currentSession) {
+    showFormMessage("ログインしてください。", true);
+    return;
+  }
 
   if (!form.reportValidity()) {
     return;
@@ -313,10 +493,19 @@ try {
   console.error("端末のバックアップを読み込めませんでした。", error);
 }
 
-emptyState.textContent = "Supabaseからデータを読み込んでいます…";
-refreshRecentReports().catch((error) => {
-  console.error("Supabaseから直近データを読み込めませんでした。", error);
-  showStorageFailure(error);
-  emptyState.textContent = "共有データを読み込めませんでした。";
-  emptyState.hidden = false;
-});
+if (!supabaseClient) {
+  authControls.disabled = true;
+  showAuthMessage(
+    getSupabaseSetupError() || "認証機能を読み込めませんでした。インターネット接続を確認してください。",
+    true
+  );
+} else {
+  supabaseClient.auth.onAuthStateChange((event, session) => {
+    currentSession = session;
+    window.setTimeout(() => {
+      handleAuthStateChange(event, session).catch(() => {
+        showAuthMessage("認証状態を確認できませんでした。ページを再読み込みしてください。", true);
+      });
+    }, 0);
+  });
+}
