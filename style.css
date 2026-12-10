@@ -160,6 +160,18 @@ h1 {
   box-shadow: 0 5px 20px rgb(34 61 46 / 5%);
 }
 
+.csv-message {
+  min-height: 1.25em;
+  margin: 12px 0 0;
+  color: #26734d;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.csv-message.is-error {
+  color: #a32626;
+}
+
 h2 {
   margin-bottom: 20px;
   font-size: 1.25rem;
@@ -462,6 +474,10 @@ footer {
 }
 
 @media (max-width: 420px) {
+  .csv-export-card {
+    display: none;
+  }
+
   .app {
     width: min(100% - 22px, 620px);
     padding-top: 22px;

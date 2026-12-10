@@ -44,6 +44,24 @@
         <p id="account-message" class="account-message" role="status" aria-live="polite"></p>
       </header>
 
+      <section id="csv-export" class="card csv-export-card" aria-labelledby="csv-export-title">
+        <h2 id="csv-export-title">CSV出力</h2>
+        <form id="csv-export-form" novalidate>
+          <div class="field-row">
+            <div class="field">
+              <label for="csv-start-date">開始日</label>
+              <input id="csv-start-date" name="startDate" type="date" required>
+            </div>
+            <div class="field">
+              <label for="csv-end-date">終了日</label>
+              <input id="csv-end-date" name="endDate" type="date" required>
+            </div>
+          </div>
+          <button id="csv-download-button" class="submit-button" type="submit">CSVダウンロード</button>
+          <p id="csv-message" class="csv-message" role="status" aria-live="polite"></p>
+        </form>
+      </section>
+
       <section class="card" aria-labelledby="form-title">
         <h2 id="form-title">日報を入力</h2>
         <form id="report-form">

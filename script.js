@@ -15,6 +15,11 @@ const authMessage = document.querySelector("#auth-message");
 const signupButton = document.querySelector("#signup-button");
 const logoutButton = document.querySelector("#logout-button");
 const reportApp = document.querySelector("#report-app");
+const csvExportForm = document.querySelector("#csv-export-form");
+const csvStartDateInput = document.querySelector("#csv-start-date");
+const csvEndDateInput = document.querySelector("#csv-end-date");
+const csvDownloadButton = document.querySelector("#csv-download-button");
+const csvMessage = document.querySelector("#csv-message");
 const userEmail = document.querySelector("#user-email");
 const accountMessage = document.querySelector("#account-message");
 const form = document.querySelector("#report-form");
@@ -37,6 +42,18 @@ const deleteAllButton = document.querySelector("#delete-all-button");
 const deleteMessage = document.querySelector("#delete-message");
 const submitButton = form.querySelector("button[type='submit']");
 const REPORT_COLUMNS = "id,report_date,report_time,product,strike_no,braking_time,aux_wash,moisture,water_activity,sediment,created_at";
+const CSV_COLUMNS = [
+  { header: "日付", field: "report_date" },
+  { header: "時刻", field: "report_time" },
+  { header: "糖種", field: "product" },
+  { header: "ストライクNo.", field: "strike_no" },
+  { header: "制動時間", field: "braking_time" },
+  { header: "補助洗浄", field: "aux_wash" },
+  { header: "水分", field: "moisture" },
+  { header: "水分活性", field: "water_activity" },
+  { header: "セジメント", field: "sediment" }
+];
+const CSV_PAGE_SIZE = 1000;
 const supabaseClient = !getSupabaseSetupError() &&
   window.supabase && typeof window.supabase.createClient === "function"
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
@@ -216,6 +233,140 @@ async function fetchRecentReports(session = currentSession) {
     throw new Error("Supabaseから想定外の形式のデータが返されました。");
   }
   return reports;
+}
+
+async function fetchReportsForCsv(startDate, endDate, session = currentSession) {
+  if (!session) {
+    throw new Error("ログインしてください。");
+  }
+
+  const setupError = getSupabaseSetupError();
+  if (setupError) {
+    throw new Error(setupError);
+  }
+
+  const params = new URLSearchParams({
+    select: CSV_COLUMNS.map((column) => column.field).join(","),
+    and: `(report_date.gte.${startDate},report_date.lte.${endDate})`,
+    order: "report_date.asc,report_time.asc"
+  });
+  const reports = [];
+  let offset = 0;
+
+  while (true) {
+    const response = await fetch(getApiUrl(`?${params.toString()}`), {
+      method: "GET",
+      headers: {
+        ...getApiHeaders(session),
+        "Range-Unit": "items",
+        Range: `${offset}-${offset + CSV_PAGE_SIZE - 1}`,
+        Prefer: "count=exact"
+      }
+    });
+    if (!response.ok) {
+      const error = new Error("CSV data request failed.");
+      error.status = response.status;
+      throw error;
+    }
+
+    const pageReports = await response.json();
+    if (!Array.isArray(pageReports)) {
+      throw new Error("CSV data response was not an array.");
+    }
+    reports.push(...pageReports);
+
+    const contentRange = response.headers.get("content-range") || "";
+    const totalMatch = /\/(\d+)$/.exec(contentRange);
+    const total = totalMatch ? Number(totalMatch[1]) : null;
+    if (
+      pageReports.length === 0 ||
+      (total !== null && reports.length >= total) ||
+      (total === null && pageReports.length < CSV_PAGE_SIZE)
+    ) {
+      break;
+    }
+    offset += pageReports.length;
+  }
+
+  return reports;
+}
+
+function escapeCsvValue(value) {
+  const text = value === null || value === undefined ? "" : String(value);
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+function createCsvContent(reports) {
+  const header = CSV_COLUMNS.map((column) => column.header).join(",");
+  const rows = reports.map((report) =>
+    CSV_COLUMNS.map((column) => escapeCsvValue(report[column.field])).join(",")
+  );
+  return `\uFEFF${[header, ...rows].join("\r\n")}`;
+}
+
+function downloadCsv(reports, startDate, endDate) {
+  const blob = new Blob([createCsvContent(reports)], { type: "text/csv;charset=utf-8;" });
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = `製造日報_${startDate}_${endDate}.csv`;
+  link.hidden = true;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0);
+}
+
+function showCsvMessage(message, isError = false) {
+  csvMessage.textContent = message;
+  csvMessage.classList.toggle("is-error", isError);
+}
+
+async function handleCsvExport(event) {
+  event.preventDefault();
+  showCsvMessage("");
+
+  if (!currentSession) {
+    showCsvMessage("ログインしてください。", true);
+    return;
+  }
+
+  const startDate = csvStartDateInput.value;
+  const endDate = csvEndDateInput.value;
+  if (!startDate || !endDate) {
+    showCsvMessage("開始日と終了日を入力してください。", true);
+    return;
+  }
+  if (startDate > endDate) {
+    showCsvMessage("開始日は終了日以前の日付を指定してください。", true);
+    return;
+  }
+
+  csvDownloadButton.disabled = true;
+  try {
+    let reports;
+    try {
+      reports = await fetchReportsForCsv(startDate, endDate);
+    } catch (error) {
+      const status = error && Number.isInteger(error.status) ? ` (HTTP ${error.status})` : "";
+      showCsvMessage(`CSV出力用データの取得に失敗しました。${status}`, true);
+      return;
+    }
+
+    if (reports.length === 0) {
+      showCsvMessage("指定期間のデータがありません。", true);
+      return;
+    }
+
+    try {
+      downloadCsv(reports, startDate, endDate);
+      showCsvMessage("CSVをダウンロードしました。");
+    } catch (error) {
+      showCsvMessage("CSVファイルの生成に失敗しました。", true);
+    }
+  } finally {
+    csvDownloadButton.disabled = false;
+  }
 }
 
 function toLocalBackup(report) {
@@ -661,6 +812,7 @@ logoutButton.addEventListener("click", async () => {
   }
 });
 
+csvExportForm.addEventListener("submit", handleCsvExport);
 sugarTypeInput.addEventListener("change", updateAuxiliaryWashVisibility);
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
