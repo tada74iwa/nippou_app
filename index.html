@@ -84,7 +84,7 @@
 
           <div class="field">
             <label for="moisture">水分 <span class="unit">(数値)</span></label>
-            <input id="moisture" name="moisture" type="number" step="any" inputmode="decimal" required>
+            <input id="moisture" name="moisture" type="number" step="any" inputmode="decimal">
           </div>
 
           <div class="field" id="water-activity-field" hidden>
@@ -114,6 +114,7 @@
           </div>
         </div>
         <p id="storage-error" class="storage-error" role="alert" hidden></p>
+        <p id="analysis-update-message" class="analysis-update-message" role="status" aria-live="polite"></p>
         <ol id="records-list" class="records-list" aria-live="polite"></ol>
         <p id="empty-state" class="empty-state">まだデータがありません。</p>
         <p id="delete-message" class="delete-message" role="status" aria-live="polite"></p>

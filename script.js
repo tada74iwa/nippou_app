@@ -32,10 +32,11 @@ const emptyState = document.querySelector("#empty-state");
 const recordCount = document.querySelector("#record-count");
 const formMessage = document.querySelector("#form-message");
 const storageError = document.querySelector("#storage-error");
+const analysisUpdateMessage = document.querySelector("#analysis-update-message");
 const deleteAllButton = document.querySelector("#delete-all-button");
 const deleteMessage = document.querySelector("#delete-message");
 const submitButton = form.querySelector("button[type='submit']");
-const REPORT_COLUMNS = "report_date,report_time,product,strike_no,braking_time,aux_wash,moisture,water_activity,sediment,created_at";
+const REPORT_COLUMNS = "id,report_date,report_time,product,strike_no,braking_time,aux_wash,moisture,water_activity,sediment,created_at";
 const supabaseClient = !getSupabaseSetupError() &&
   window.supabase && typeof window.supabase.createClient === "function"
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
@@ -67,10 +68,10 @@ function updateAuxiliaryWashVisibility() {
 
   waterActivityField.hidden = !needsDirectSugarMeasurements;
   waterActivityInput.disabled = !needsDirectSugarMeasurements;
-  waterActivityInput.required = needsDirectSugarMeasurements;
+  waterActivityInput.required = false;
   sedimentField.hidden = !needsDirectSugarMeasurements;
   sedimentInput.disabled = !needsDirectSugarMeasurements;
-  sedimentInput.required = needsDirectSugarMeasurements;
+  sedimentInput.required = false;
   if (!needsDirectSugarMeasurements) {
     waterActivityInput.value = "";
     sedimentInput.value = "";
@@ -155,6 +156,40 @@ async function insertReport(report) {
   });
   if (!response.ok) {
     throw await getApiError(response);
+  }
+}
+
+async function updateReportAnalysis(reportId, analysisValues) {
+  const session = currentSession;
+  if (!session) {
+    throw new Error("ログインしてください。");
+  }
+  if (reportId === null || reportId === undefined || reportId === "") {
+    throw new Error("更新対象の日報を特定できません。");
+  }
+
+  const setupError = getSupabaseSetupError();
+  if (setupError) {
+    throw new Error(setupError);
+  }
+
+  const query = `?id=eq.${encodeURIComponent(String(reportId))}&select=id`;
+  const response = await fetch(getApiUrl(query), {
+    method: "PATCH",
+    headers: { ...getApiHeaders(session), Prefer: "return=representation" },
+    body: JSON.stringify(analysisValues)
+  });
+  if (!response.ok) {
+    throw await getApiError(response);
+  }
+
+  const updatedReports = await response.json();
+  if (
+    !Array.isArray(updatedReports) ||
+    updatedReports.length !== 1 ||
+    String(updatedReports[0].id) !== String(reportId)
+  ) {
+    throw new Error("対象の日報を1件更新できませんでした。");
   }
 }
 
@@ -243,19 +278,62 @@ function createDetail(label, value) {
   return item;
 }
 
+function hasAnalysisValue(value) {
+  if (value === null || value === undefined) {
+    return false;
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value);
+  }
+  if (typeof value !== "string" || value.trim() === "") {
+    return false;
+  }
+  return Number.isFinite(Number(value));
+}
+
+function hasMissingAnalysisValues(report, isDirectSugar) {
+  const requiredValues = isDirectSugar
+    ? [report.moisture, report.water_activity, report.sediment]
+    : [report.moisture];
+  return requiredValues.some((value) => !hasAnalysisValue(value));
+}
+
+function getAnalysisActionLabel(report, isDirectSugar) {
+  return hasMissingAnalysisValues(report, isDirectSugar) ? "分析値を追記" : "編集";
+}
+
+function createAnalysisField(name, label, value, reportIndex) {
+  const field = document.createElement("div");
+  const labelElement = document.createElement("label");
+  const input = document.createElement("input");
+  const inputId = `analysis-${name}-${reportIndex}`;
+
+  field.className = "field";
+  labelElement.htmlFor = inputId;
+  labelElement.textContent = label;
+  input.id = inputId;
+  input.name = name;
+  input.type = "number";
+  input.step = "any";
+  input.inputMode = "decimal";
+  input.value = value == null ? "" : String(value);
+  field.append(labelElement, input);
+  return { field, input };
+}
+
 function renderReports(reports) {
   recordsList.replaceChildren();
   recordCount.textContent = `${reports.length}件`;
   emptyState.hidden = reports.length > 0;
   emptyState.textContent = "まだデータがありません。";
 
-  for (const report of reports) {
+  for (const [reportIndex, report] of reports.entries()) {
     const item = document.createElement("li");
     const top = document.createElement("div");
     const date = document.createElement("span");
     const badge = document.createElement("span");
     const details = document.createElement("dl");
-
+    const isDirectSugar = report.product === "直消糖";
     item.className = "record";
     top.className = "record-top";
     date.className = "record-date";
@@ -268,7 +346,7 @@ function renderReports(reports) {
     details.append(
       createDetail("ストライクNo.", report.strike_no),
       createDetail("制動時間", `${report.braking_time} 秒`),
-      createDetail("水分", report.moisture)
+      createDetail("水分", report.moisture == null ? "－" : String(report.moisture))
     );
     switch (report.product) {
       case "バラA製品":
@@ -285,8 +363,114 @@ function renderReports(reports) {
         break;
     }
 
-    item.append(top, details);
+    const editButton = document.createElement("button");
+    const editForm = document.createElement("form");
+    const saveButton = document.createElement("button");
+    const moistureField = createAnalysisField("moisture", "水分", report.moisture, reportIndex);
+    const analysisInputs = { moisture: moistureField.input };
+    const analysisActionLabel = getAnalysisActionLabel(report, isDirectSugar);
+    editButton.type = "button";
+    editButton.className = "analysis-edit-toggle";
+    editButton.textContent = analysisActionLabel;
+    editButton.setAttribute("aria-expanded", "false");
+    editForm.id = `analysis-edit-${reportIndex}`;
+    editForm.className = "analysis-edit-form";
+    editForm.hidden = true;
+    editForm.append(moistureField.field);
+
+    if (isDirectSugar) {
+      const waterActivityField = createAnalysisField(
+        "water_activity",
+        "水分活性",
+        report.water_activity,
+        reportIndex
+      );
+      const sedimentField = createAnalysisField(
+        "sediment",
+        "セジメント",
+        report.sediment,
+        reportIndex
+      );
+      analysisInputs.water_activity = waterActivityField.input;
+      analysisInputs.sediment = sedimentField.input;
+      editForm.append(waterActivityField.field, sedimentField.field);
+    }
+
+    saveButton.type = "submit";
+    saveButton.className = "submit-button";
+    saveButton.textContent = "分析値を保存";
+    editForm.append(saveButton);
+    editButton.setAttribute("aria-controls", editForm.id);
+    editButton.disabled = report.id === null || report.id === undefined || report.id === "";
+    editButton.addEventListener("click", () => {
+      const isOpening = editForm.hidden;
+      editForm.hidden = !isOpening;
+      editButton.textContent = isOpening ? "閉じる" : analysisActionLabel;
+      editButton.setAttribute("aria-expanded", String(isOpening));
+      if (isOpening) {
+        moistureField.input.value = report.moisture == null ? "" : String(report.moisture);
+        if (isDirectSugar) {
+          analysisInputs.water_activity.value = report.water_activity == null
+            ? ""
+            : String(report.water_activity);
+          analysisInputs.sediment.value = report.sediment == null
+            ? ""
+            : String(report.sediment);
+        }
+        moistureField.input.focus();
+      }
+    });
+    editForm.addEventListener("submit", (event) => {
+      handleAnalysisUpdate(event, report, isDirectSugar, analysisInputs, editForm, editButton);
+    });
+
+    item.append(top, details, editButton, editForm);
     recordsList.append(item);
+  }
+}
+
+async function handleAnalysisUpdate(event, report, isDirectSugar, inputs, editForm, editButton) {
+  event.preventDefault();
+  showAnalysisUpdateMessage("");
+  if (!editForm.reportValidity()) {
+    return;
+  }
+
+  const analysisValues = {
+    moisture: getFiniteNumber(inputs.moisture)
+  };
+  if (isDirectSugar) {
+    analysisValues.water_activity = getFiniteNumber(inputs.water_activity);
+    analysisValues.sediment = getFiniteNumber(inputs.sediment);
+  }
+  if (Object.values(analysisValues).some((value) => value !== null && !Number.isFinite(value))) {
+    showAnalysisUpdateMessage("数値を正しく入力してください。", true);
+    return;
+  }
+
+  const saveButton = editForm.querySelector("button[type='submit']");
+  saveButton.disabled = true;
+  try {
+    await updateReportAnalysis(report.id, analysisValues);
+    editForm.hidden = true;
+    editButton.textContent = getAnalysisActionLabel(
+      { ...report, ...analysisValues },
+      isDirectSugar
+    );
+    editButton.setAttribute("aria-expanded", "false");
+    showAnalysisUpdateMessage("分析値を更新しました");
+    try {
+      await refreshRecentReports();
+    } catch (error) {
+      showAnalysisUpdateMessage(
+        `分析値を更新しましたが、直近データを再取得できませんでした。${getAnalysisUpdateErrorMessage(error)}`,
+        true
+      );
+    }
+  } catch (error) {
+    showAnalysisUpdateMessage(getAnalysisUpdateErrorMessage(error), true);
+  } finally {
+    saveButton.disabled = false;
   }
 }
 
@@ -313,6 +497,22 @@ function showAccountMessage(message, isError = false) {
 function showDeleteMessage(message, isError = false) {
   deleteMessage.textContent = message;
   deleteMessage.classList.toggle("is-error", isError);
+}
+
+function showAnalysisUpdateMessage(message, isError = false) {
+  analysisUpdateMessage.textContent = message;
+  analysisUpdateMessage.classList.toggle("is-error", isError);
+}
+
+function getAnalysisUpdateErrorMessage(error) {
+  const message = error instanceof Error ? error.message : "";
+  if (error instanceof TypeError) {
+    return "通信に失敗しました。インターネット接続を確認してください。";
+  }
+  if (/(?:sb_secret_|service[_ -]?role|secret|password|access[_ -]?token|refresh[_ -]?token)/i.test(message)) {
+    return "分析値を更新できませんでした。認証状態とアクセス権を確認してください。";
+  }
+  return `分析値を更新できませんでした。${message || "Supabaseからエラーが返されませんでした。"}`;
 }
 
 function getAuthErrorMessage(error, action) {
@@ -471,16 +671,11 @@ form.addEventListener("submit", async (event) => {
     return;
   }
 
-  const isDirectSugar = sugarTypeInput.value === "直消糖";
-  if (isDirectSugar && (!waterActivityInput.value.trim() || !sedimentInput.value.trim())) {
-    showFormMessage("直消糖の場合は、水分活性とセジメントを入力してください。", true);
-    return;
-  }
-
   if (!form.reportValidity()) {
     return;
   }
 
+  const isDirectSugar = sugarTypeInput.value === "直消糖";
   const brakingTime = getFiniteNumber(form.elements.coolingTime);
   const moisture = getFiniteNumber(form.elements.moisture);
   const auxiliaryWash = sugarTypeInput.value === "B製品"
@@ -490,9 +685,7 @@ form.addEventListener("submit", async (event) => {
   const sediment = isDirectSugar ? getFiniteNumber(sedimentInput) : null;
   if (
     brakingTime === null ||
-    moisture === null ||
-    (sugarTypeInput.value === "B製品" && auxiliaryWash === null) ||
-    (isDirectSugar && (waterActivity === null || sediment === null))
+    (sugarTypeInput.value === "B製品" && auxiliaryWash === null)
   ) {
     showFormMessage("数値を正しく入力してください。", true);
     return;
