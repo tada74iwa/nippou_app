@@ -268,12 +268,21 @@ function renderReports(reports) {
     details.append(
       createDetail("ストライクNo.", report.strike_no),
       createDetail("制動時間", `${report.braking_time} 秒`),
-      createDetail("水分", report.moisture),
-      createDetail("水分活性", report.water_activity == null ? "－" : String(report.water_activity)),
-      createDetail("セジメント", report.sediment == null ? "－" : String(report.sediment))
+      createDetail("水分", report.moisture)
     );
-    if (report.product === "B製品") {
-      details.append(createDetail("補助洗浄", `${report.aux_wash} 秒`));
+    switch (report.product) {
+      case "バラA製品":
+      case "A製品":
+        break;
+      case "B製品":
+        details.append(createDetail("補助洗浄", `${report.aux_wash} 秒`));
+        break;
+      case "直消糖":
+        details.append(
+          createDetail("水分活性", report.water_activity == null ? "－" : String(report.water_activity)),
+          createDetail("セジメント", report.sediment == null ? "－" : String(report.sediment))
+        );
+        break;
     }
 
     item.append(top, details);
