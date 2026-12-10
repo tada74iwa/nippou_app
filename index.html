@@ -61,8 +61,9 @@
           <div class="field">
             <label for="sugar-type">糖種</label>
             <select id="sugar-type" name="sugarType" required>
-              <option value="A製品">A製品</option>
+              <option value="バラA製品">バラA製品</option>
               <option value="B製品">B製品</option>
+              <option value="直消糖">直消糖</option>
             </select>
           </div>
 
@@ -84,6 +85,16 @@
           <div class="field">
             <label for="moisture">水分 <span class="unit">(数値)</span></label>
             <input id="moisture" name="moisture" type="number" step="any" inputmode="decimal" required>
+          </div>
+
+          <div class="field" id="water-activity-field" hidden>
+            <label for="water-activity">水分活性</label>
+            <input id="water-activity" name="waterActivity" type="number" step="any" inputmode="decimal" disabled>
+          </div>
+
+          <div class="field" id="sediment-field" hidden>
+            <label for="sediment">セジメント</label>
+            <input id="sediment" name="sediment" type="number" step="any" inputmode="decimal" disabled>
           </div>
 
           <button class="submit-button" type="submit">登録</button>

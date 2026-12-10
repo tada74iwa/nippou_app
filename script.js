@@ -23,6 +23,10 @@ const timeInput = document.querySelector("#report-time");
 const sugarTypeInput = document.querySelector("#sugar-type");
 const auxiliaryWashField = document.querySelector("#auxiliary-wash-field");
 const auxiliaryWashInput = document.querySelector("#auxiliary-wash");
+const waterActivityField = document.querySelector("#water-activity-field");
+const waterActivityInput = document.querySelector("#water-activity");
+const sedimentField = document.querySelector("#sediment-field");
+const sedimentInput = document.querySelector("#sediment");
 const recordsList = document.querySelector("#records-list");
 const emptyState = document.querySelector("#empty-state");
 const recordCount = document.querySelector("#record-count");
@@ -31,7 +35,7 @@ const storageError = document.querySelector("#storage-error");
 const deleteAllButton = document.querySelector("#delete-all-button");
 const deleteMessage = document.querySelector("#delete-message");
 const submitButton = form.querySelector("button[type='submit']");
-const REPORT_COLUMNS = "report_date,report_time,product,strike_no,braking_time,aux_wash,moisture,created_at";
+const REPORT_COLUMNS = "report_date,report_time,product,strike_no,braking_time,aux_wash,moisture,water_activity,sediment,created_at";
 const supabaseClient = !getSupabaseSetupError() &&
   window.supabase && typeof window.supabase.createClient === "function"
   ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY)
@@ -53,12 +57,34 @@ function setDefaultDateTime() {
 
 function updateAuxiliaryWashVisibility() {
   const needsAuxiliaryWash = sugarTypeInput.value === "B製品";
+  const needsDirectSugarMeasurements = sugarTypeInput.value === "直消糖";
   auxiliaryWashField.hidden = !needsAuxiliaryWash;
   auxiliaryWashInput.disabled = !needsAuxiliaryWash;
   auxiliaryWashInput.required = needsAuxiliaryWash;
   if (!needsAuxiliaryWash) {
     auxiliaryWashInput.value = "";
   }
+
+  waterActivityField.hidden = !needsDirectSugarMeasurements;
+  waterActivityInput.disabled = !needsDirectSugarMeasurements;
+  waterActivityInput.required = needsDirectSugarMeasurements;
+  sedimentField.hidden = !needsDirectSugarMeasurements;
+  sedimentInput.disabled = !needsDirectSugarMeasurements;
+  sedimentInput.required = needsDirectSugarMeasurements;
+  if (!needsDirectSugarMeasurements) {
+    waterActivityInput.value = "";
+    sedimentInput.value = "";
+  }
+}
+
+function getFiniteNumber(input) {
+  const value = input.value.trim();
+  if (!value) {
+    return null;
+  }
+
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
 }
 
 function loadReports() {
@@ -165,7 +191,9 @@ function toLocalBackup(report) {
     strikeNumber: String(report.strike_no),
     coolingTime: String(report.braking_time),
     auxiliaryWash: report.aux_wash === null ? "" : String(report.aux_wash),
-    moisture: String(report.moisture)
+    moisture: String(report.moisture),
+    waterActivity: report.water_activity == null ? "" : String(report.water_activity),
+    sediment: report.sediment == null ? "" : String(report.sediment)
   };
 }
 
@@ -179,7 +207,9 @@ function saveLocalBackup(report) {
     saved.strikeNumber === backup.strikeNumber &&
     saved.coolingTime === backup.coolingTime &&
     (saved.auxiliaryWash || "") === backup.auxiliaryWash &&
-    saved.moisture === backup.moisture
+    saved.moisture === backup.moisture &&
+    (saved.waterActivity == null ? "" : String(saved.waterActivity)) === backup.waterActivity &&
+    (saved.sediment == null ? "" : String(saved.sediment)) === backup.sediment
   );
   if (!isAlreadySaved) {
     backups.unshift(backup);
@@ -199,7 +229,7 @@ function getSupabaseSetupError() {
 function resetFormForNextReport() {
   form.reset();
   setDefaultDateTime();
-  sugarTypeInput.value = "A製品";
+  sugarTypeInput.value = "バラA製品";
   updateAuxiliaryWashVisibility();
 }
 
@@ -238,7 +268,9 @@ function renderReports(reports) {
     details.append(
       createDetail("ストライクNo.", report.strike_no),
       createDetail("制動時間", `${report.braking_time} 秒`),
-      createDetail("水分", report.moisture)
+      createDetail("水分", report.moisture),
+      createDetail("水分活性", report.water_activity == null ? "－" : String(report.water_activity)),
+      createDetail("セジメント", report.sediment == null ? "－" : String(report.sediment))
     );
     if (report.product === "B製品") {
       details.append(createDetail("補助洗浄", `${report.aux_wash} 秒`));
@@ -382,9 +414,14 @@ signupButton.addEventListener("click", async () => {
   authControls.disabled = true;
   showAuthMessage("新規登録しています…");
   try {
+    const emailRedirectTo =
+      window.location.origin + window.location.pathname;
     const { data, error } = await supabaseClient.auth.signUp({
       email: authEmailInput.value.trim(),
-      password: authPasswordInput.value
+      password: authPasswordInput.value,
+      options: {
+        emailRedirectTo
+      }
     });
     if (error) {
       showAuthMessage(getAuthErrorMessage(error, "signup"), true);
@@ -425,7 +462,30 @@ form.addEventListener("submit", async (event) => {
     return;
   }
 
+  const isDirectSugar = sugarTypeInput.value === "直消糖";
+  if (isDirectSugar && (!waterActivityInput.value.trim() || !sedimentInput.value.trim())) {
+    showFormMessage("直消糖の場合は、水分活性とセジメントを入力してください。", true);
+    return;
+  }
+
   if (!form.reportValidity()) {
+    return;
+  }
+
+  const brakingTime = getFiniteNumber(form.elements.coolingTime);
+  const moisture = getFiniteNumber(form.elements.moisture);
+  const auxiliaryWash = sugarTypeInput.value === "B製品"
+    ? getFiniteNumber(auxiliaryWashInput)
+    : null;
+  const waterActivity = isDirectSugar ? getFiniteNumber(waterActivityInput) : null;
+  const sediment = isDirectSugar ? getFiniteNumber(sedimentInput) : null;
+  if (
+    brakingTime === null ||
+    moisture === null ||
+    (sugarTypeInput.value === "B製品" && auxiliaryWash === null) ||
+    (isDirectSugar && (waterActivity === null || sediment === null))
+  ) {
+    showFormMessage("数値を正しく入力してください。", true);
     return;
   }
 
@@ -435,9 +495,11 @@ form.addEventListener("submit", async (event) => {
     report_time: timeInput.value,
     product: sugarTypeInput.value,
     strike_no: form.elements.strikeNumber.value.trim(),
-    braking_time: Number(form.elements.coolingTime.value),
-    aux_wash: sugarTypeInput.value === "B製品" ? Number(auxiliaryWashInput.value) : null,
-    moisture: Number(form.elements.moisture.value)
+    braking_time: brakingTime,
+    aux_wash: auxiliaryWash,
+    moisture,
+    water_activity: waterActivity,
+    sediment
   };
 
   try {
